@@ -88,3 +88,81 @@ edit(client+"texture/TextureAtlas",[
                }`],
   ["this.animatedTexturesStates = List.of();", "this.pendingSprites = new SpriteContents.AnimationState[0];\n      this.animatedTexturesStates = List.of();"]
 ]);
+
+// Bound temporary GPU objects during the static atlas upload. Keep the original
+// per-level uniforms, padding and blit pipeline. One full view covers every mip.
+{
+  const file = client + "texture/TextureAtlas";
+  const src = fs.readFileSync(root + "/" + file + ".java","utf8").replaceAll("\r\n","\n");
+  const start = src.indexOf("List<GpuTextureView[]> scratchTextures =");
+  const end = src.indexOf("\n   }", start);
+  if (start < 0 || end < 0 || !src.slice(start,end).includes("this.uploadAnimationFrames();")) throw Error("atlas upload");
+  edit(file, [[src.slice(start,end), `final int limit = 128;
+      final long budget = 4L * 1024L * 1024L;
+      long peak = 0;
+      int batches = 0;
+      for (int start = 0; start < staticSprites.size();) {
+         int end = start;
+         long bytes = 0;
+         while (end < staticSprites.size() && end - start < limit) {
+            SpriteContents sprite = staticSprites.get(end).contents();
+            long size = 0;
+            for (int mip = 0; mip < this.mipLevelCount; mip++) {
+               size += 4L * Math.max(1, sprite.width() >> mip) * Math.max(1, sprite.height() >> mip);
+            }
+            if (end > start && bytes + size > budget) break;
+            bytes += size;
+            end++;
+         }
+         this.blitStaticBatch(device, sampler, staticSprites, start, end, spriteUboSize, uboBlockSize);
+         peak = Math.max(peak, bytes);
+         batches++;
+         start = end;
+      }
+      this.uploadAnimationFrames();
+      if (profileUpload) {
+         LOGGER.info("[EagPerfClient] atlas {} static={} batches={} peakScratchBytes={} total={}ms",
+            this.location, staticSprites.size(), batches, peak,
+            net.lax1dude.eaglercraft.v1_8.EagRuntime.steadyTimeMillis() - totalStarted);
+      }
+   }
+
+   private void blitStaticBatch(GpuDevice device, GpuSampler sampler, List<TextureAtlasSprite> sprites,
+                                int start, int end, int spriteUboSize, int uboBlockSize) {
+      int count = end - start;
+      GpuTexture[] textures = new GpuTexture[count];
+      GpuTextureView[] views = new GpuTextureView[count];
+      ByteBuffer buffer = MemoryUtil.memAlloc(count * uboBlockSize);
+      try {
+         for (int i = 0; i < count; i++) {
+            TextureAtlasSprite sprite = sprites.get(start + i);
+            sprite.uploadSpriteUbo(buffer, i * uboBlockSize, this.maxMipLevel, this.width, this.height, spriteUboSize);
+            textures[i] = device.createTexture(() -> sprite.contents().name().toString(), 5, GpuFormat.RGBA8_UNORM,
+               sprite.contents().width(), sprite.contents().height(), 1, this.mipLevelCount);
+            for (int level = 0; level < this.mipLevelCount; level++) {
+               sprite.uploadFirstFrame(textures[i], level);
+            }
+            views[i] = device.createTextureView(textures[i]);
+         }
+         try (GpuBuffer ubo = device.createBuffer(() -> "SpriteAnimationInfo", 128, buffer)) {
+            for (int level = 0; level < this.mipLevelCount; level++) {
+               try (RenderPass pass = device.createCommandEncoder()
+                     .createRenderPass(() -> "Animate " + this.location, this.mipViews[level], Optional.empty())) {
+                  RenderSystem.bindDefaultUniforms(pass);
+                  pass.setPipeline(RenderPipelines.ANIMATE_SPRITE_BLIT);
+                  for (int i = 0; i < count; i++) {
+                     pass.bindTexture("Sprite", views[i], sampler);
+                     pass.setUniform("SpriteAnimationInfo", ubo.slice(i * uboBlockSize + level * spriteUboSize, SpriteContents.UBO_SIZE));
+                     pass.draw(6, 1, 0, 0);
+                  }
+               }
+            }
+         }
+      } finally {
+         MemoryUtil.memFree(buffer);
+         for (int i = 0; i < count; i++) {
+            if (views[i] != null) views[i].close();
+            if (textures[i] != null) textures[i].close();
+         }
+      }`]]);
+}
