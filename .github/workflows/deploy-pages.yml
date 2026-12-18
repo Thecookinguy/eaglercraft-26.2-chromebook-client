@@ -58,12 +58,26 @@ jobs:
           run-id: ${{ github.event_name == 'workflow_dispatch' && inputs.build_run_id || steps.branding.outputs.id || github.event.workflow_run.id }}
           github-token: ${{ github.token }}
           path: downloaded
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Test display, atlas batching and streaming loader
+        run: node --test tests/*.test.js
       - name: Prepare website
         run: |
           mkdir site
           cp downloaded/eaglercraft-26.2-chromebook-baseline.html site/index.html
           node scripts/brand-html.js site/index.html
-          sha256sum site/index.html > site/SHA256SUMS
+          cp site/index.html site/StellarBloom-26.2.html
+          node scripts/package-pages.js site
+          cd site
+          zip -q -0 StellarBloom-AWS.zip index.html data/*/*
+          unzip -tq StellarBloom-AWS.zip
+          sha256sum index.html StellarBloom-26.2.html StellarBloom-AWS.zip data/*/* > SHA256SUMS
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
