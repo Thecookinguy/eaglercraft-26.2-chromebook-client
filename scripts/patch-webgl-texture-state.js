@@ -104,3 +104,48 @@ replaceOnce(encoderFile, callback[0], "uploader.accept(uniformArgument, upload);
 const loop = "for (com.mojang.blaze3d.systems.RenderPass.Draw<T> draw : draws) {";
 replaceOnce(encoderFile, loop, `com.mojang.blaze3d.systems.RenderPass.UniformUploader upload = ${callback[1]};
         ${loop}`);
+// A fresh WebGL2RenderPass is constructed for each pass. Keep scissor state
+// local to it so clears, copies and other passes cannot leave stale state.
+replaceOnce(pass, "private final ScissorState scissorState = new ScissorState();",
+  `private final ScissorState scissorState = new ScissorState();
+    boolean clipKnown, clipEnabled;
+    int clipX, clipY, clipW, clipH;`);
+replaceOnce(encoderFile, `if (renderPass.isScissorEnabled()) {
+\t\t\tthis.gl.enable(WebGL2Const.GL_SCISSOR_TEST);
+\t\t\tthis.gl.scissor(renderPass.getScissorX(), renderPass.getScissorY(), renderPass.getScissorWidth(), renderPass.getScissorHeight());
+\t\t} else {
+\t\t\tthis.gl.disable(WebGL2Const.GL_SCISSOR_TEST);
+\t\t}`, `boolean clip = renderPass.isScissorEnabled();
+        boolean changed = !renderPass.clipKnown || clip != renderPass.clipEnabled;
+        if (changed) {
+            if (clip) this.gl.enable(WebGL2Const.GL_SCISSOR_TEST);
+            else this.gl.disable(WebGL2Const.GL_SCISSOR_TEST);
+            renderPass.clipKnown = true;
+            renderPass.clipEnabled = clip;
+        }
+        if (clip) {
+            int x = renderPass.getScissorX(), y = renderPass.getScissorY();
+            int w = renderPass.getScissorWidth(), h = renderPass.getScissorHeight();
+            if (changed || x != renderPass.clipX || y != renderPass.clipY ||
+                    w != renderPass.clipW || h != renderPass.clipH) {
+                this.gl.scissor(x, y, w, h);
+                renderPass.clipX = x;
+                renderPass.clipY = y;
+                renderPass.clipW = w;
+                renderPass.clipH = h;
+            }
+        }`);
+// A run of terrain draws can share a full vertex buffer while varying
+// per-section uniforms and base offsets. Never reorder draws or skip uploads.
+replaceOnce(encoderFile, loop, `GpuBuffer previousVertex = null;
+        GpuBufferSlice fullSlice = null;
+        ${loop}`);
+replaceOnce(encoderFile, "renderPass.setVertexBuffer(draw.slot(), draw.vertexBuffer().slice());",
+  `GpuBuffer vertex = draw.vertexBuffer();
+            if (vertex != previousVertex || fullSlice == null) {
+                fullSlice = vertex.slice();
+                previousVertex = vertex;
+            }
+            if (renderPass.vertexBuffers[draw.slot()] != fullSlice) {
+                renderPass.setVertexBuffer(draw.slot(), fullSlice);
+            }`);

@@ -66,6 +66,10 @@ jobs:
         run: node scripts/patch-stellar-frame.js source/game/src/main/java/net/minecraft/client/gui/Hud.java source/game/src/main/java/net/minecraft/client/gui/components/ChatComponent.java source/game/src/main/java/net/minecraft/client/renderer/StagedVertexBuffer.java
       - name: Reduce per-section and HUD work
         run: node scripts/patch-terrain.js source/platform-teavm/src/main/java/net/lax1dude/eaglercraft/v1_8/internal/webgl2/WebGL2VertexArray.java source/game/src/main/java/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java source/game/src/main/java/net/minecraft/client/gui/render/GuiRenderer.java source/game/src/main/java/net/minecraft/client/gui/Hud.java source/game/src/main/java/net/minecraft/client/KeyboardHandler.java
+      - name: Apply distance profiles and terrain reuse
+        run: node scripts/patch-distance.js source
+      - name: Optimize baked models and animated textures
+        run: node scripts/patch-pack-rendering.js source
       - name: Restore sound pack from original 26.2 HTML
         run: |
           curl --fail --location --retry 3 --output original-26.2.html \
