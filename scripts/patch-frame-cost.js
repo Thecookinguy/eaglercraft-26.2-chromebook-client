@@ -97,38 +97,10 @@ edit(renderer+"extract/LevelExtractor",[
   ["this.levelRenderState\n                  .sectionUpdateRenderStates", "if (cache == null) cache = new RenderRegionCache();\n               this.levelRenderState\n                  .sectionUpdateRenderStates"],
   ["PoseStack poseStack = new PoseStack();", "PoseStack poseStack = null;\n      long visibilityTime = Util.getMillis();"],
   ["section.getVisibility(Util.getMillis())","section.getVisibility(visibilityTime)"],
-  ["poseStack.pushPose();","if (poseStack == null) poseStack = new PoseStack();\n                  poseStack.pushPose();"],
-  [`AABB renderBounds = AABB.unitCubeFromLowerCorner(Vec3.atLowerCornerOf(blockPos)).inflate(0.5);
-               if (!frustum.isVisible(renderBounds)) {`,`if (!frustum.visibleBounds(blockPos.getX() - 0.5, blockPos.getY() - 0.5, blockPos.getZ() - 0.5,
-                     blockPos.getX() + 1.5, blockPos.getY() + 1.5, blockPos.getZ() + 1.5)) {`],
-  ["this.level.forEachEntityForRendering(entityBounds, entity -> {",`this.lastEntitySection = Long.MIN_VALUE;
-      this.entityVisibilityTime = Util.getMillis();
-      this.level.forEachEntityForRendering(entityBounds, entity -> {`],
-  ["if (this.isEntityVisible(entity, frustum, camX, camY, camZ)", "if (this.visibleInCurrentFrame(entity, frustum, camX, camY, camZ)"],
-  ["public boolean isEntityVisible(final Entity entity,",`private long lastEntitySection, entityVisibilityTime;
-   private boolean lastSectionReady;
-   private boolean visibleInCurrentFrame(Entity entity, Frustum frustum, double x, double y, double z) {
-      if (!this.levelRenderer.entityRenderDispatcher().shouldRender(entity, frustum, x, y, z)
-            && (this.minecraft.player == null || !entity.hasIndirectPassenger(this.minecraft.player))) return false;
-      BlockPos pos = entity.blockPosition();
-      if (this.level.isOutsideBuildHeight(pos.getY())) return true;
-      long key = SectionPos.asLong(pos);
-      if (key != this.lastEntitySection || key == Long.MIN_VALUE) {
-         this.lastEntitySection = key;
-         this.lastSectionReady = this.levelRenderer.isSectionCompiledAndVisible(pos, this.entityVisibilityTime);
-      }
-      return this.lastSectionReady;
-   }
-
-   public boolean isEntityVisible(final Entity entity,`]
+  ["poseStack.pushPose();","if (poseStack == null) poseStack = new PoseStack();\n                  poseStack.pushPose();"]
 ]);
 edit(renderer+"LevelRenderer",[
-  ["public boolean isSectionCompiledAndVisible(final BlockPos blockPos) {",`public boolean isSectionCompiledAndVisible(final BlockPos blockPos) {
-      return this.isSectionCompiledAndVisible(blockPos, Util.getMillis());
-   }
-
-   public boolean isSectionCompiledAndVisible(final BlockPos blockPos, long frameMillis) {`],
-  ["renderSection.getVisibility(Util.getMillis())","renderSection.getVisibility(frameMillis)"],
+  ["drawGroups.put(layer, new Int2ObjectOpenHashMap());","drawGroups.put(layer, new Int2ObjectOpenHashMap<>(2));"],
   ["int resortsLeftx = Math.max(this.visibleSections.size() / 8, 15);","int resortsLeftx = Math.min(this.visibleSections.size(), Math.max(this.visibleSections.size() / 8, 15));"],
   ["pointOfView.set(cameraPos, section.getSectionNode());",`if (!section.hasTranslucentGeometry() || section.transparencyResortingScheduled()) return;
       pointOfView.set(cameraPos, section.getSectionNode());`],
@@ -155,76 +127,4 @@ edit(renderer+"chunk/ChunkSectionsToRender",[
       if (!nonempty) return;
       RenderSystem.AutoStorageIndexBuffer autoIndices =`],
   ["renderPass.setPipeline(wireframe", "if (this.drawGroupsPerLayer.get(layer).isEmpty()) continue;\n            renderPass.setPipeline(wireframe"]
-]);
-// Terrain reuses the same full buffers and base offsets across many frames.
-// Keep the GL attribute pointers in a bounded set of VAOs. A collision can
-// only replace an entry, never alias geometry. Always rebind element buffers.
-edit(web+"webgl2/WebGL2Buffer",[
-  ["private boolean closed;",`WebGL2VertexArray sectionOwner;
-    private boolean closed;`],
-  ["this.gl.deleteBuffer(this.handle);",`if (sectionOwner != null) {
-                sectionOwner.releaseSections(this);
-                sectionOwner = null;
-            }
-            this.gl.deleteBuffer(this.handle);`]
-]);
-edit(web+"webgl2/WebGL2VertexArray",[
-  ["Layout[] layout;",`Layout[] layout;
-        WebGL2Buffer sectionVertex, sectionIndex;`],
-  ["private void setupCombinedAttributes(",`private final Entry[] sections = new Entry[128];
-
-    void releaseSections(WebGL2Buffer buffer) {
-        for (int i = 0; i < sections.length; ++i) {
-            Entry entry = sections[i];
-            if (entry != null && (entry.sectionVertex == buffer || entry.sectionIndex == buffer)) {
-                gl.deleteVertexArray(entry.id);
-                sections[i] = null;
-            }
-        }
-    }
-
-    Entry bindSection(VertexFormat[] formats, GpuBufferSlice[] slices, int base,
-                      WebGL2Buffer indices) {
-        if (formats.length == 0 || formats[0] == null || slices[0].offset() != 0)
-            return bindVertexArray(formats, slices, base, null);
-        for (int i = 1; i < formats.length; ++i)
-            if (formats[i] != null) return bindVertexArray(formats, slices, base, null);
-
-        WebGL2Buffer vertex = (WebGL2Buffer)slices[0].buffer();
-        int slot = ((base ^ System.identityHashCode(vertex)) * 0x9e3779b9) >>> 25;
-        Entry entry = sections[slot];
-        if (entry != null && entry.lastVertexBindings != formats) {
-            gl.deleteVertexArray(entry.id);
-            sections[slot] = entry = null;
-        }
-        boolean fresh = entry == null;
-        if (fresh) sections[slot] = entry = new Entry(gl.createVertexArray());
-        gl.bindVertexArray(entry.id);
-        if (fresh || entry.sectionVertex != vertex || entry.lastBaseVertex != base) {
-            setupCombinedAttributes(entry, formats, fresh, slices, base);
-            entry.lastVertexBindings = formats;
-            entry.lastBaseVertex = base;
-            entry.sectionVertex = vertex;
-            vertex.sectionOwner = this;
-        }
-        entry.sectionIndex = indices;
-        if (indices != null) indices.sectionOwner = this;
-        return entry;
-    }
-
-    private void setupCombinedAttributes(`]
-]);
-edit(web+"webgl2/WebGL2CommandEncoder",[
-  ["if (renderPass.vertexBufferDirty) {",`if (uniformArgument instanceof GpuBufferSlice[] && draw.slot() == 0) {
-                this.lastVertexArray = this.device.vertexArrayCache().bindSection(
-                    renderPass.pipeline.info().getVertexFormatBindings(), renderPass.vertexBuffers,
-                    draw.baseVertex(), (WebGL2Buffer)renderPass.indexBuffer);
-                renderPass.vertexBufferDirty = false;
-            } else if (renderPass.vertexBufferDirty) {`],
-  ["this.gl.drawElementsInstanced(mode, drawCount, WebGL2Const.toGl(indexType), firstIndex * indexType.bytes, instanceCount);",
-   `if (instanceCount == 1) {
-                this.gl.drawElements(mode, drawCount, WebGL2Const.toGl(indexType), firstIndex * indexType.bytes);
-            } else {
-                this.gl.drawElementsInstanced(mode, drawCount, WebGL2Const.toGl(indexType), firstIndex * indexType.bytes, instanceCount);
-            }`]
 ]);

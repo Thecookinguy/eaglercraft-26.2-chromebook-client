@@ -98,8 +98,8 @@ Then add the requested OneClient features and targeted performance changes.
 
 ### Frame rendering and settings
 
-The browser renderer skips empty terrain passes and reuses section visibility
-for consecutive entities in the same section during a frame. These changes
+The browser renderer skips empty terrain passes and defers creating the pose stack
+for block entities until one is visible. These changes
 leave display resolution, pack detail, and draw distances under player control.
 
 During input handling, the game backs up settings immediately and writes the
