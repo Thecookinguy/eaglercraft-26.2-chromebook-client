@@ -95,3 +95,14 @@ The HTML matches that repository's `index.html` byte for byte.
 
 Measure startup, frame rate, memory, and stability on a real 4 GiB Chromebook.
 Then add the requested OneClient features and targeted performance changes.
+
+### Frame rendering and settings
+
+The browser renderer skips empty terrain passes and reuses section visibility
+for consecutive entities in the same section during a frame. These changes
+leave display resolution, pack detail, and draw distances under player control.
+
+During input handling, the game backs up settings immediately and writes the
+last snapshot to the mounted browser filesystem after input dispatch finishes.
+Run `node --test tests/*.test.js` with Node 24 and Java 25 to check save
+coalescing, retry behavior, display choices, atlas batches, and asset loading.
