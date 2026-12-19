@@ -106,3 +106,9 @@ During input handling, the game backs up settings immediately and writes the
 last snapshot to the mounted browser filesystem after input dispatch finishes.
 Run `node --test tests/*.test.js` with Node 24 and Java 25 to check save
 coalescing, retry behavior, display choices, atlas batches, and asset loading.
+
+Terrain draws use the standard WebGL binding path. The renderer avoids
+empty passes and skips custom index lookups for sections using shared
+indices. Entity visibility tests use padded coordinates without allocating
+an extra box for each normal check. The experimental terrain VAO cache was
+removed after multiplayer measurements showed slower frame times.
