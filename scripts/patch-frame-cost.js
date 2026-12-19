@@ -156,22 +156,75 @@ edit(renderer+"chunk/ChunkSectionsToRender",[
       RenderSystem.AutoStorageIndexBuffer autoIndices =`],
   ["renderPass.setPipeline(wireframe", "if (this.drawGroupsPerLayer.get(layer).isEmpty()) continue;\n            renderPass.setPipeline(wireframe"]
 ]);
-// Element bindings belong to the VAO. Reuse only within a single draw batch
-// and only while both the VAO and the exact index buffer stay unchanged.
-edit(web+"webgl2/WebGL2CommandEncoder",[
-  ["GpuBuffer previousVertex = null;",`WebGL2VertexArray.Entry previousArray = null;
-        GpuBuffer previousIndex = null;
-        GpuBuffer previousVertex = null;`],
-  ["this.drawFromBuffers(renderPass, draw.baseVertex(), draw.firstIndex(), draw.indexCount(), indexType, renderPass.pipeline, 1);",`boolean keepIndex = this.lastVertexArray != null && this.lastVertexArray == previousArray && renderPass.indexBuffer == previousIndex;
-            this.drawFromBuffers(renderPass, draw.baseVertex(), draw.firstIndex(), draw.indexCount(), indexType, renderPass.pipeline, 1, keepIndex);
-            previousArray = this.lastVertexArray;
-            previousIndex = renderPass.indexBuffer;`],
-  ["++this.drawCallsTotal;",`this.drawFromBuffers(renderPass, baseVertex, firstIndex, drawCount, indexType, pipeline, instanceCount, false);
+// Terrain reuses the same full buffers and base offsets across many frames.
+// Keep the GL attribute pointers in a bounded set of VAOs. A collision can
+// only replace an entry, never alias geometry. Always rebind element buffers.
+edit(web+"webgl2/WebGL2Buffer",[
+  ["private boolean closed;",`WebGL2VertexArray sectionOwner;
+    private boolean closed;`],
+  ["this.gl.deleteBuffer(this.handle);",`if (sectionOwner != null) {
+                sectionOwner.releaseSections(this);
+                sectionOwner = null;
+            }
+            this.gl.deleteBuffer(this.handle);`]
+]);
+edit(web+"webgl2/WebGL2VertexArray",[
+  ["Layout[] layout;",`Layout[] layout;
+        WebGL2Buffer sectionVertex, sectionIndex;`],
+  ["private void setupCombinedAttributes(",`private final Entry[] sections = new Entry[128];
+
+    void releaseSections(WebGL2Buffer buffer) {
+        for (int i = 0; i < sections.length; ++i) {
+            Entry entry = sections[i];
+            if (entry != null && (entry.sectionVertex == buffer || entry.sectionIndex == buffer)) {
+                gl.deleteVertexArray(entry.id);
+                sections[i] = null;
+            }
+        }
     }
 
-    private void drawFromBuffers(WebGL2RenderPass renderPass, int baseVertex, int firstIndex, int drawCount,
-            IndexType indexType, WebGL2RenderPipeline pipeline, int instanceCount, boolean keepIndex) {
-        ++this.drawCallsTotal;`],
-  ["this.gl.bindBuffer(WebGL2Const.GL_ELEMENT_ARRAY_BUFFER, ((WebGL2Buffer) renderPass.indexBuffer).handle());",
-   "if (!keepIndex) this.gl.bindBuffer(WebGL2Const.GL_ELEMENT_ARRAY_BUFFER, ((WebGL2Buffer) renderPass.indexBuffer).handle());"]
+    Entry bindSection(VertexFormat[] formats, GpuBufferSlice[] slices, int base,
+                      WebGL2Buffer indices) {
+        if (formats.length == 0 || formats[0] == null || slices[0].offset() != 0)
+            return bindVertexArray(formats, slices, base, null);
+        for (int i = 1; i < formats.length; ++i)
+            if (formats[i] != null) return bindVertexArray(formats, slices, base, null);
+
+        WebGL2Buffer vertex = (WebGL2Buffer)slices[0].buffer();
+        int slot = ((base ^ System.identityHashCode(vertex)) * 0x9e3779b9) >>> 25;
+        Entry entry = sections[slot];
+        if (entry != null && entry.lastVertexBindings != formats) {
+            gl.deleteVertexArray(entry.id);
+            sections[slot] = entry = null;
+        }
+        boolean fresh = entry == null;
+        if (fresh) sections[slot] = entry = new Entry(gl.createVertexArray());
+        gl.bindVertexArray(entry.id);
+        if (fresh || entry.sectionVertex != vertex || entry.lastBaseVertex != base) {
+            setupCombinedAttributes(entry, formats, fresh, slices, base);
+            entry.lastVertexBindings = formats;
+            entry.lastBaseVertex = base;
+            entry.sectionVertex = vertex;
+            vertex.sectionOwner = this;
+        }
+        entry.sectionIndex = indices;
+        if (indices != null) indices.sectionOwner = this;
+        return entry;
+    }
+
+    private void setupCombinedAttributes(`]
+]);
+edit(web+"webgl2/WebGL2CommandEncoder",[
+  ["if (renderPass.vertexBufferDirty) {",`if (uniformArgument instanceof GpuBufferSlice[] && draw.slot() == 0) {
+                this.lastVertexArray = this.device.vertexArrayCache().bindSection(
+                    renderPass.pipeline.info().getVertexFormatBindings(), renderPass.vertexBuffers,
+                    draw.baseVertex(), (WebGL2Buffer)renderPass.indexBuffer);
+                renderPass.vertexBufferDirty = false;
+            } else if (renderPass.vertexBufferDirty) {`],
+  ["this.gl.drawElementsInstanced(mode, drawCount, WebGL2Const.toGl(indexType), firstIndex * indexType.bytes, instanceCount);",
+   `if (instanceCount == 1) {
+                this.gl.drawElements(mode, drawCount, WebGL2Const.toGl(indexType), firstIndex * indexType.bytes);
+            } else {
+                this.gl.drawElementsInstanced(mode, drawCount, WebGL2Const.toGl(indexType), firstIndex * indexType.bytes, instanceCount);
+            }`]
 ]);
